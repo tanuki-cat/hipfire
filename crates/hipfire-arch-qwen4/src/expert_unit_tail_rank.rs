@@ -932,6 +932,7 @@ struct Inner {
     lent: Option<LentPool>,
     /// Developer skew census (`HIPFIRE_EP_SKEW_LOG=<dir>`, off by default): every retirement writes
     /// the routed ids of the group's calls with how this rank serves each one. `None` when unset.
+    #[cfg(target_os = "linux")]
     skew: Option<SkewLog>,
     /// The units an elastic bank may take, hottest first ([`elastic_order`]); filtered at each lend.
     elastic_order: Vec<UnitKey>,
@@ -948,8 +949,10 @@ struct Inner {
 /// unit). It reads only
 /// what the retirement already downloaded (no added sync, no device work) and never changes an
 /// output; the host timestamp is taken when the call's copy is enqueued.
+#[cfg(target_os = "linux")]
 pub(crate) const EP_SKEW_LOG_ENV: &str = "HIPFIRE_EP_SKEW_LOG";
 
+#[cfg(target_os = "linux")]
 struct SkewLog {
     out: std::io::BufWriter<std::fs::File>,
     /// Host CLOCK_MONOTONIC ns of each entry of `Inner::calls`, in order.
@@ -957,6 +960,7 @@ struct SkewLog {
     call: u64,
 }
 
+#[cfg(target_os = "linux")]
 impl SkewLog {
     fn open(rank: usize) -> Option<Self> {
         let dir = hipfire_config::developer_var(EP_SKEW_LOG_ENV).ok()?;
@@ -982,6 +986,7 @@ impl SkewLog {
 }
 
 /// CLOCK_MONOTONIC in ns (the clock rocprofv3 timestamps use).
+#[cfg(target_os = "linux")]
 fn monotonic_ns() -> u64 {
     #[repr(C)]
     struct Timespec {
@@ -1396,6 +1401,7 @@ impl UnitTailRank {
             fenced: None,
             last_gen: GenerationId { epoch: 0, sub: 0 },
             lent: None,
+            #[cfg(target_os = "linux")]
             skew: SkewLog::open(rank),
             elastic_order: elastic_units,
             elastic: None,
@@ -1992,6 +1998,7 @@ impl Inner {
             Ok(()) => {
                 self.calls.push((layer_idx, slots as u32, at as u32));
                 self.log_used += slots * 4;
+                #[cfg(target_os = "linux")]
                 if let Some(skew) = self.skew.as_mut() {
                     skew.ns.push(monotonic_ns());
                 }
@@ -2141,6 +2148,7 @@ impl Inner {
     /// [`EP_SKEW_LOG_ENV`]: one line per call of the group just downloaded into `log_host`, the
     /// class of every slot as the tables served it during the group (the images and kinds are
     /// those of the last retirement, unchanged since). A write error turns the log off.
+    #[cfg(target_os = "linux")]
     fn write_skew_log(&mut self, calls: &[(u16, u32, u32)]) {
         use std::io::Write;
         let Some(mut skew) = self.skew.take() else {
@@ -2240,6 +2248,7 @@ impl Inner {
         let calls = std::mem::take(&mut self.calls);
         self.log_used = 0;
         self.reserved = None;
+        #[cfg(target_os = "linux")]
         self.write_skew_log(&calls);
         let t_log = Instant::now();
 
@@ -5463,6 +5472,7 @@ mod tests {
             fenced: None,
             last_gen: GenerationId { epoch: 0, sub: 0 },
             lent: None,
+            #[cfg(target_os = "linux")]
             skew: None,
             elastic_order: Vec::new(),
             elastic: None,

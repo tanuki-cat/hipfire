@@ -3503,6 +3503,7 @@ fn gfx11_cwsr_priv(architecture: Pm4Architecture) -> bool {
 /// CWSR-saves) and later restores every queue of the process. It drives the
 /// queue-preemption path without a profiler; it is a repro aid, not a
 /// production setting.
+#[cfg(target_os = "linux")]
 fn debug_force_evict_start() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     let Some(ms) = hipfire_config::process_value("HIPFIRE_DEBUG_FORCE_EVICT_MS")
@@ -5446,6 +5447,7 @@ impl PreparedPm4Replay {
                 });
             }
         }
+        #[cfg(target_os = "linux")]
         debug_force_evict_start();
         let patch_started = crate::gap_timing::now();
         // Patch typed kernarg bindings while queue is quiescent.

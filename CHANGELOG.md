@@ -8,6 +8,8 @@
 
 ### Fixed
 
+- **Windows CLI and daemon linking.** The Qwen4 EP skew log and the KFD queue-eviction diagnostic compile only on Linux, where their host clock and memory APIs are available.
+
 - **`hipfire-kernel-pack` sizes its worker pool from the platform memory probe, so a Windows pack build no longer compiles the whole registry serially.** The budget read `/proc/meminfo`, which does not exist on Windows, which left the memory term unknown; `compile_job_budget` then admits a single worker even when `HIPFIRE_PACK_JOBS` is set. It now calls `compile_jobs::host_available_memory()`, which reads `GlobalMemoryStatusEx` on Windows. The `/proc/meminfo` parser keeps its unit test.
 
 ## v0.4.8 — 2026-11-25
