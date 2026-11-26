@@ -1,5 +1,21 @@
 # AGENTS.md — project notice + testing playbook
 
+## Fork maintenance rules for AI agents
+
+These rules apply to all AI agent work in `tanuki-cat/hipfire`.
+
+- Treat upstream as read-only. Keep this fork's changes in `tanuki-cat/hipfire`,
+  including direct pushes, pull requests, patches, and other submissions.
+- Fetch updates from upstream and merge them into this fork.
+  Verify the source and destination before merging or publishing branches.
+- Keep `.github/workflows/` limited to this fork's Windows build when
+  merging upstream updates.
+- Limit fork-specific work to producing and validating the files needed to
+  run hipfire on native Windows. Build `hipfire.exe`, `daemon.exe`, and any
+  kernel pack required by the target configuration. Package the built
+  executables with [`scripts/package-windows.ps1`](scripts/package-windows.ps1)
+  and follow the [Windows build notes](docs/GETTING_STARTED.md#windows--status).
+
 Redline = retained PM4/AQL capture-and-replay of an eager decode step. It is the default only where `retained_redline_default` (`crates/hipfire-runtime/src/config.rs`) admits it, always single-device (EP=PP=TP=1): `.mq4r` files on gfx1100/gfx1151/gfx1201, and, without a drafter, gfx1201 Qwen3.5 dense and Qwen4 (Flash-Next with MTP off), gfx1100 Qwen3.5 dense `.mq3-xt`, the gfx1201 A3B `.mq4rs` and the gfx1151 DeepSeek V4 `.mq2r`; Gemma 4, Muse Glimmer and Qwen3.5-family CPU-executed offload are excluded.
 railgun = certified typed dispatch programs (railgun, railgun-cert, railgun-corpus, railgun-jitcorpus), including railgun::npu (the Strix Halo NPU trunk runtime), D8 and G7. Do not conflate them.
 
@@ -10,7 +26,7 @@ served-not-isolated wins, nonce/reducer/host-load/first-arm hygiene,
 per-arch cost tables, residency first, bitwise gates, gate gaps). Where this
 file or [`CLAUDE.md`](CLAUDE.md) disagrees with it, the lessons file wins.
 
-This file serves two purposes, in order:
+The upstream guidance below covers two areas:
 
 1. **Project-level notice** to AI agents and human readers working
    with hipfire's code (attribution + provenance — see § "Notice for

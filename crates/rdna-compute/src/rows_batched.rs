@@ -167,13 +167,28 @@ macro_rules! row_struct {
 
 row_struct!(
     /// `HfGdnRow`: device pointers of one request's GDN step.
-    GdnRow { q, k, v, gate, beta, s_q8, s_scales, output,
+    GdnRow {
+        q,
+        k,
+        v,
+        gate,
+        beta,
+        s_q8,
+        s_scales,
+        output,
         /// 0 = no error feedback, exactly as the singleton's `None`.
-        s_ef_residual }
+        s_ef_residual
+    }
 );
 row_struct!(
     /// `HfConvRow`: one request's conv+SiLU+QK-norm step.
-    ConvRow { q_out, k_out, v_out, input, state }
+    ConvRow {
+        q_out,
+        k_out,
+        v_out,
+        input,
+        state
+    }
 );
 row_struct!(
     /// `HfGatedNormRow`: one request's gated norm + MQ rotate.
@@ -181,7 +196,13 @@ row_struct!(
 );
 row_struct!(
     /// `HfFaPrepRow`: one request's FA prep; `pos` = its position word.
-    FaPrepRow { q_interleaved, q, gate, k, pos }
+    FaPrepRow {
+        q_interleaved,
+        q,
+        gate,
+        k,
+        pos
+    }
 );
 
 const _: () = assert!(std::mem::size_of::<GdnRow>() == 72);

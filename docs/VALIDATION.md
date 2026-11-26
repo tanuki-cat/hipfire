@@ -1,18 +1,10 @@
 # Validation routes
 
-Maps claim class → validation route. **Merge authority is direct maintainer
-review backed by evidence selected for the changed behavior**, plus the
-required no-GPU CI checks named below. Executable behavior lives in the
-scripts and workflows named in each route. Methodology numbers and Redline
-certification prose live in their owners
+Maps claim class → validation route. Maintainer review uses evidence selected
+for the changed behavior. This fork runs the Windows artifact build in
+GitHub Actions. Run other checks locally using the routes below.
+Methodology numbers and Redline certification live in their owners
 ([`INDEX.md`](INDEX.md)).
-
-Automation — including [`hw-gate`](../.github/workflows/hw-gate.yml) when it
-runs — is **optional evidence delivery**. It is not a merge prerequisite, not
-a required status check, and not a substitute for the proof the claim needs
-or for an approving human review. Authors may request hardware routes with
-the PR template's `<!-- hw-gate-request -->` block when that automation is
-used; no local planning tool is merge evidence.
 
 | Field | Value |
 |---|---|
@@ -33,68 +25,27 @@ used; no local planning tool is merge evidence.
    (especially Redline route proof — see [`REDLINE.md`](REDLINE.md)).
 6. **Admissions** are recorded only in [`admissions.yml`](admissions.yml).
    A passing route does not create an admission row.
-7. **Static review ≠ hardware proof.** Required no-GPU CI and a clean static
-   read never substitute for GPU/model evidence the claim map requires.
-   Hardware harness output never substitutes for required CI or an approving
-   review.
+7. **Hardware claims require hardware evidence.** Use the GPU and model
+   checks named in the claim map and attach their results for review.
 
-## Merge bar (required)
+## Fork build and validation
 
-Branch protection on `master` requires these CI job names from
-[`.github/workflows/ci.yml`](../.github/workflows/ci.yml):
+[`windows-build.yml`](../.github/workflows/windows-build.yml) builds the native
+CLI and daemon, tests the extracted unsigned ZIP with a restricted PATH, and
+checks DLL imports before uploading the ZIP and its SHA-256 checksum. It also
+installs the ROCm 10.1 HIP SDK, checks SDK resolution with `hipfire diag --json`,
+and compiles, verifies, and uploads the gfx1100 (RX 7900 XTX) kernel pack.
 
-- `build (workspace, no GPU)`
-- `unit tests (lib, no GPU)`
-- `gates (ratchets, layering, registers)`
-
-plus **one approving review**.
-
-Those three jobs stay required. Do not disable them. `build` and
-`unit + integration tests (no GPU)` are aggregate checks over the matrix jobs
-`build shard (...)` / `test shard (...)`: they pass only if every shard passes,
-so the check names above are stable while the shards are rebalanced. Test
-shards run under the `ci` Cargo profile (`cargo test --profile ci`: optimised
-where the exhaustive CPU oracle tests live, debug assertions and overflow
-checks on). Local equivalent of one shard: copy its command from the matrix in
-[`ci.yml`](../.github/workflows/ci.yml). `hw-gate` is **not**
-among the required checks: a missing, skipped, or unsuccessful hw-gate run
-is not a merge blocker by itself, and a successful hw-gate run is not
-automatic acceptance, auto-promotion, or a substitute for the approving
-review.
-
-Every change still owes the evidence named by the [claim → route map](#claim--route-map)
-for the surfaces it touches. The author or reviewer may gather that evidence
-with the manual harnesses below and/or optional automation; the maintainer
-who approves judges that the evidence matches the claim.
-
-The `Windows MSVC (no GPU)` job in the same workflow is required (it was
-advisory until its first green run on `beta`, 2026-10-26). It builds the native
-CLI/daemon, runs config/registry/client
-library tests, checks that `scripts/*.ps1` parse and that `install.ps1`'s
-parameters bind (guard for #979), smoke-checks version and parseable JSON
-diagnostics without HIP, lists the DLLs the packaged `daemon.exe` and
-`hipfire.exe` import against the allowlist in
-[`scripts/check-pe-imports.ps1`](../scripts/check-pe-imports.ps1), and
-packages/uploads an unsigned developer ZIP plus SHA-256. It does not run
-inference or certify an AMD GPU, driver, runtime tuple, kernel pack, signed
-installer, or update path. Until a GitHub run exercises it, the Windows job and
-PowerShell packaging are unverified; see
-[the artifact description](GETTING_STARTED.md#ci-developer-artifact). GPU
-evidence for Windows (native or WSL2) comes only from community test reports
-filed through the Windows test report issue form (native installs run
-[`scripts/windows-check.ps1`](../scripts/windows-check.ps1)); see
+Run [`scripts/no-gpu-ci.sh`](../scripts/no-gpu-ci.sh) locally for broader CPU
+checks. Use the [claim → route map](#claim--route-map) for the changed behavior.
+GPU, driver and runtime certification require a hardware run. See
 [Help test Windows](GETTING_STARTED.md#help-test-windows).
 
 ## hw-gate (optional evidence automation)
 
-[`hw-gate`](../.github/workflows/hw-gate.yml) is optional automation that can
-collect load/serve/kernel evidence and post seat commentary on a PR. It does
-not approve PRs, does not replace the [merge bar](#merge-bar-required), and
-does not own `master`. When it runs, two automated reviewer seats (seat 1:
-diff review and route selection; seat 2: investigation) may assist under
-their own automation identities; a human
-still owns the approving review. Diffs that touch no hardware-relevant
-surface need no hardware route.
+This section describes upstream's optional `hw-gate` automation for collecting
+and reviewing load, serve and kernel evidence. In this fork, use the documented
+harnesses to collect equivalent evidence locally.
 
 ### Bucket selection (`scripts/hw-gate/select.py`)
 
@@ -123,8 +74,8 @@ Author and seat-selected routes are limited to `battery` and `chain`
 come only from the bucket manifest. When hw-gate runs, seat 1 treats the claim
 as a claim, runs the requested routes when the tag exists on the runner,
 reports unknown or absent tags as unavailable (not failed), and states in its
-verdict whether the claim was proven, disproven, or not exercised. The PR
-template ships the skeleton. Authors may instead attach equivalent manual
+verdict whether the claim was proven, disproven, or not exercised. The
+upstream PR template ships the skeleton. Authors may attach equivalent manual
 harness output; either path is evidence for direct review, not an acceptance
 pass by itself.
 
@@ -250,35 +201,25 @@ When automation runs, the workflow's own rule is split in two:
 | **hard** | a failed fixture or harness, an attractor, a policy-file change, a `RATCHET-RAISE:` commit without the `ratchet-raise` label | nobody within the automation — evidence stays failed / policy stays held |
 | **soft** | coverage gaps, confidence < 0.8, seat 1's `needs-human`, an unparseable verdict | seat 2, with a stated reason |
 
-Hard-floor failures are strong signals for the human reviewer; they are still
-not a separate required GitHub check beyond the [merge bar](#merge-bar-required).
+Hard-floor failures inform the human reviewer.
 
 ## Automatic checks vs manual evidence
 
 | Class | When it runs | Authority |
 |---|---|---|
-| **Automatic (no GPU CI, required)** | PR / push via [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) | **Required** merge bar: `build (workspace, no GPU)`, `unit tests (lib, no GPU)`, `gates (ratchets, layering, registers)`. **Not** model coherence, serve semantics, or perf admission. |
-| **Automatic (Windows MSVC, advisory)** | PR / push via [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) on `windows-latest` | Native build, selected CPU library tests, no-HIP version/JSON smoke, unsigned ZIP packaging. Initially advisory; promote after the first green `beta` run. **Not** GPU/runtime certification. |
-| **Automatic (hw-gate, optional)** | PR via [`.github/workflows/hw-gate.yml`](../.github/workflows/hw-gate.yml) when that automation runs; hardware run after `hw-run` when buckets need it | **Optional** evidence delivery. Not a required status check; not automatic acceptance or promotion. |
+| **Automatic (Windows artifacts)** | PRs and pushes touching build inputs, and manual dispatch via [`.github/workflows/windows-build.yml`](../.github/workflows/windows-build.yml) | Native MSVC build, unsigned ZIP and checksum, packaged-executable smoke and DLL checks, ROCm 10.1 resolution, gfx1100 kernel compile and pack verification. |
 | **Automatic (path-gated hooks)** | Local `pre-commit` on matching staged runtime paths | Runs the hotspot guards selected by the staged path set. Documentation-only staged sets do not trigger a separate docs hook. **Not** a full product matrix. |
-| **Manual local no-GPU equivalent** | Human/agent invokes `scripts/no-gpu-ci.sh` outside CI | Same checks as the workflow script body; still **manual invocation**, not automatic CI. |
-| **Manual (GPU / model)** | Human or agent on hardware with an explicit model path | Required for claim classes that name GPU/model routes (parity oracles, serve semantics, perf protocol, Redline promotion ladder, admissions) when those surfaces change — whether or not hw-gate ran. |
-| **Direct maintainer review** | Human approval on the PR | **Required** (one approving review). Judges claim-matched evidence; automation comments are inputs, not substitutes. |
-
-No-GPU CI green never substitutes for GPU/model evidence the claim map
-requires. hw-gate green (when present) does not create an admission, skip
-claim-specific oracles named below, or replace the approving review.
+| **Manual (CPU)** | Human or agent invokes `scripts/no-gpu-ci.sh` locally | Workspace checks, Rust and Python tests, env/docs and lifecycle checks. |
+| **Manual (GPU / model)** | Human or agent on hardware with an explicit model path | Required for claim classes that name GPU/model routes, including parity oracles, serve semantics, performance, and Redline admissions. |
+| **Direct maintainer review** | Human review on the PR | Judges whether the evidence covers the change and its claims. |
 
 ### Automatic entrypoints
 
 | Route | Path | Role |
 |---|---|---|
-| No-GPU CI (required jobs) | [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) (+ [`scripts/no-gpu-ci.sh`](../scripts/no-gpu-ci.sh) body) | **Required** automatic CI: workspace build, lib unit tests, ratchets/layering/registers gates. |
-| Windows MSVC (required) | [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) + [`scripts/package-windows.ps1`](../scripts/package-windows.ps1) | Native Windows CPU build/tests/smoke and unsigned developer artifact; no GPU certification. |
-| **hw-gate (optional)** | [`.github/workflows/hw-gate.yml`](../.github/workflows/hw-gate.yml) + [`scripts/hw-gate/`](../scripts/hw-gate/) | **Optional** evidence automation: path → buckets, pinned fixtures, hardware run, seat commentary. See [§ hw-gate](#hw-gate-optional-evidence-automation). |
+| Windows binaries and gfx1100 pack | [`.github/workflows/windows-build.yml`](../.github/workflows/windows-build.yml) | Windows artifact build and verification on a hosted runner. |
 | Pre-commit hooks | [`.githooks/pre-commit`](../.githooks/pre-commit) | **Automatic** when hooks are installed (`scripts/install-hooks.sh`). Selects HOTSPOT / SERVE_HOTSPOT / PP_HOTSPOT runtime guards from staged paths; documentation-only staged sets exit without a separate docs gate. |
 | Dispatch `bind_thread` invariant | [`scripts/verify-bind-thread.sh`](../scripts/verify-bind-thread.sh) (via pre-commit on matching paths) | **Automatic** when hooked: every public `dispatch.rs` entry must bind the HIP thread. Not a kernel numeric test. |
-| Env/docs drift check | [`scripts/check-env-docs.py`](../scripts/check-env-docs.py) | **Automatic** through `scripts/no-gpu-ci.sh`; checks that referenced `HIPFIRE_*` names are documented and production reads are config-owned. |
 
 ### GPU lib tests are not concurrency-safe (run them with `--test-threads=1`)
 
@@ -620,7 +561,7 @@ is a *historical* band, not a matched product-default baseline):
 
 | Claim / change class | Minimum route(s) | Evidence kind |
 |---|---|---|
-| Docs, env-var tables, no-GPU Rust/Python/CLI only | Automatic: `.github/workflows/no-gpu-ci.yml` invokes `scripts/no-gpu-ci.sh`; for a fast docs-only local check run `python3 scripts/check-env-docs.py` plus `git diff --check` | Automatic CI and/or manual local equivalent — **not** GPU/model evidence |
+| Docs, env-var tables, no-GPU Rust/Python/CLI only | Run `scripts/no-gpu-ci.sh` locally. For docs-only changes, run `python3 scripts/check-env-docs.py` and `git diff --check`. | Local CPU checks |
 | New/changed `.hip` kernel (numeric) | `test_kernels`; then model-level manual route for the arch under test | Manual + channel |
 | gfx1151 Qwen4 F16 WMMA grouped MoE X-LDS entries (`HIPFIRE_QWEN4_MOE_X_LDS`, default `auto`) | CPU: `cargo test -p rdna-compute --lib qwen4_moe_x_lds` (the `auto` / `1` / `0` predicate). GPU: [`qwen4_moe_f16_lds_oracle`](../crates/rdna-compute/examples/qwen4_moe_f16_lds_oracle.rs) (`cargo build --release -p rdna-compute --features lab --example qwen4_moe_f16_lds_oracle`; `--mode check`, flag unset or `1`, so the production launchers take the LDS entries); then `serve_harness.py --sampling greedy` on long prompts with `HIPFIRE_QWEN4_MOE_X_LDS=0` versus unset and `--compare-transcript`. Exercise the F16 route (asymmetric routed headers, or `HIPFIRE_QWEN4_MOE_SYM_IU4=0`); the default symmetric IU4 route is not a substitute. | Manual kernel oracle: all bytes, poison/guards, asymmetric experts, routing/run-length coverage, negative controls; manual serve for semantics; speed claims need matched fresh-process prefill-matrix runs. `--mode time` is synthetic kernel timing only. |
 | Dispatch `bind_thread` / public `dispatch.rs` bind surface | `.githooks/pre-commit` → `scripts/verify-bind-thread.sh` (or run that script manually) | Automatic hook or manual bind check — **not** `test_kernels` |
@@ -682,7 +623,7 @@ blocked on purpose.
 | railgun G0/G7/check result as Redline route proof or as a replacement for the Redline ladder | **Rejected** — railgun validates typed programs; it does not certify a retained route |
 | Coherence-gate pass as current acceptance | **Rejected** |
 | `change_gate` / agentic-review route as current acceptance | **Rejected** — retired; historical only |
-| hw-gate success as required merge gate, auto-approval, or auto-promotion | **Rejected** — optional evidence only; direct review + required no-GPU checks remain |
+| hw-gate success as required merge gate, auto-approval, or auto-promotion | **Rejected** — evidence for human review |
 | Missing/skipped hw-gate as a merge blocker by itself | **Rejected** — hw-gate is not a required status check |
 | Bench number without protocol + identity hashes | **Rejected** as promotion evidence |
 | Inferred or “signed” `admissions.yml` row without earned fixture evidence | **Rejected** — schema v2 forbids inferred/wildcard rows; only the exact admitted record applies |

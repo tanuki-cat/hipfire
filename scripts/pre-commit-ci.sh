@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
 # Run the fast GPU-free CI checks locally before committing.
 #
-# Same commands as .github/workflows/ci.yml (gates, supply-chain, fmt, clippy)
-# and the static checks of scripts/no-gpu-ci.sh. Skipped as slow or not
-# runnable locally: the release `build` job, every test step, cargo-deny
-# `advisories` (network fetch; continue-on-error in CI), and hw-gate (GPU +
-# reviewer seats). no-gpu-ci's `cargo check --workspace --examples` is covered
-# by clippy --all-targets.
+# Check supply-chain policy, formatting, clippy, and the static checks from
+# scripts/no-gpu-ci.sh. Run builds, tests, advisory scans, and GPU checks
+# separately. Clippy --all-targets covers the workspace examples.
 #
 # Usage: scripts/pre-commit-ci.sh [BASE_REF]
 #   BASE_REF  the branch the PR targets, e.g. origin/beta; forwarded to

@@ -908,8 +908,8 @@ Example (harness spawns its own serve by default on port `11520`):
 python3 scripts/serve_harness.py --model ~/.hipfire/models/<file> --tag qwen3.5:9b --mode battery
 ```
 
-No-GPU CI (`.github/workflows/no-gpu-ci.yml` → `scripts/no-gpu-ci.sh`) never
-certifies GPU serve, model coherence, or throughput.
+Use local `scripts/no-gpu-ci.sh` for CPU checks. GPU serve, model coherence
+and throughput require hardware evidence.
 
 ## Flash-Next exact lane batching (qwen4, arch 16)
 

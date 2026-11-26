@@ -72,8 +72,8 @@ scripts/check-crate-maps.py --check saddle-core
 Exit codes mirror [`scripts/check-env-docs.py`](../scripts/check-env-docs.py):
 `0` clean, `1` drift found (one line per finding), `2` usage error, a named
 crate without a map (`--check`), or a failed generation (missing crate
-directory, or a `map.md` without the markers). CI runs the unscoped
-`--check` in the `gates` job (`.github/workflows/ci.yml`).
+directory, or a `map.md` without the markers). The local pre-commit CI
+script runs the unscoped `--check`.
 
 `--check` fails when:
 

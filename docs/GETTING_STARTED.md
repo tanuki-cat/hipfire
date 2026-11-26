@@ -180,9 +180,8 @@ in a few minutes, the runtime verifies all indexes at load, and the Flash-Next
 NPU trunk JIT-compiles its object when the certified pack does not match the
 local toolchain.
 
-Maintainers: the tag-triggered `release-kernel-packs` workflow
-(`.github/workflows/release.yml`) builds every arch in a ROCm dev image and
-attaches the assets to the release. The default image is
+Upstream release packs are built in a ROCm dev image and attached to the
+release. The default image for those builds is
 `docker.io/rocm/dev-ubuntu-26.04` (image tag `10.1.0-full`, pinned by the digest
 `sha256:4f5ed1bf6532a4b9920400401b0ad0f706af356dae61e40afefbfd6c8073f0ce`; the
 full reference is `<image>:<tag>@<digest>`)
@@ -190,15 +189,11 @@ full reference is `<image>:<tag>@<digest>`)
 ROCm [10.1, 11.0). A pack only installs where the local hipcc, if any, is the
 build that compiled it: a host whose hipcc differs (for example ROCm 10.0)
 compiles locally, while a host with no compiler accepts an admitted pack.
-Repository variables choose another image
-(`HIPFIRE_ROCM_IMAGE`) and, optionally, a wider admitted range
-(`HIPFIRE_PACK_ROCM_MIN` and `HIPFIRE_PACK_ROCM_MAX_EXCLUSIVE`, set both). To
-publish from a local toolchain instead:
+To build packs locally:
 
 ```bash
 scripts/build-kernel-pack.sh --tag v0.4.8 --out dist            # every admitted arch
 scripts/build-kernel-pack.sh --tag v0.4.8 --out dist gfx1201    # or a subset
-gh release upload v0.4.8 dist/hipfire-kernels-v0.4.8-*
 ```
 
 The script compiles `git archive` of the tag's commit with a fresh `HOME` and
@@ -208,12 +203,11 @@ declares a range other than the default; it must contain the build's ROCm.
 
 ### Windows — status
 
-> **Native Windows and WSL2 are both untested on GPU hardware.** The only
-> Windows CI job is `Windows MSVC (no GPU)` on a hosted runner without
-> a GPU, and the hardware gate runs on Linux only. Neither route is certified
-> until a community test report lands; the notes below describe what the code
-> does, not what has been observed on a card. To help, see
-> [Help test Windows](#help-test-windows).
+> **Native Windows and WSL2 are both untested on GPU hardware.** The fork's
+> [Windows build](../.github/workflows/windows-build.yml) packages the
+> executables and compiles the gfx1100 (RX 7900 XTX) kernel registry with
+> ROCm 10.1 on a hosted runner. GPU results come from community test reports.
+> See [Help test Windows](#help-test-windows).
 
 ### Windows — WSL2
 
@@ -399,15 +393,10 @@ The limits below are properties of the code, not observations from a card:
 
 #### CI developer artifact
 
-The required `Windows MSVC (no GPU)` job in
-[CI](../.github/workflows/ci.yml) builds the native CLI and daemon, tests the
-config/registry/client libraries, checks that `scripts/*.ps1` parse and that
-`install.ps1`'s parameters bind, checks `hipfire --version` and parseable
-`hipfire diag --json` output without an AMD HIP runtime, and lists the DLLs the
-packaged binaries import against the allowlist in `scripts/check-pe-imports.ps1`.
-It is promoted to a
-required check after its first green run on `beta`; adding the job is not
-evidence of a passing Windows run or GPU certification.
+The [Windows build](../.github/workflows/windows-build.yml) builds the native
+CLI and daemon, packages the executables, and runs version and JSON diagnostic
+checks from the extracted ZIP with a restricted PATH. It checks both
+executables against the DLL allowlist in `scripts/check-pe-imports.ps1`.
 
 After successful packaging, that run's `hipfire-windows-msvc` artifact contains
 `hipfire-<version>-x86_64-pc-windows-msvc.zip` and its `.zip.sha256` checksum.
@@ -425,6 +414,41 @@ The Windows build does not imply support for Unix-only PLE conversion,
 hot-row/direct-read or hot-pack I/O, cache-residency probing, or prewarm paths;
 those I/O entry points report unsupported on Windows. POSIX-FD VMM sharing,
 Redline, and VMM KV are not native Windows capabilities.
+
+#### ROCm 10.1 on Windows (gfx1100 build check)
+
+AMD publishes no HIP SDK installer for ROCm 10.1 on
+`repo.radeon.com/rocm/windows` — that tree stops at `rocm-rel-7.2.1`. ROCm 10.1
+ships as TheRock wheels on `stable.repo.amd.com`, and the wheel
+`rocm-sdk-core==10.1.0` unpacks to a tree that already has the SDK layout
+(`bin\hipcc.exe`, `bin\amdhip64_7.dll`, `include\hip`, `lib\llvm\{bin,amdgcn}`,
+`.info\version` = `10.1.0`). Point the resolver at it:
+
+```powershell
+$wheel = "$env:TEMP\rocm_sdk_core-10.1.0.zip"   # a .whl is a ZIP; save it as .zip
+Invoke-WebRequest -OutFile $wheel `
+  https://stable.repo.amd.com/rocm/whl-next/rocm-sdk-core/rocm_sdk_core-10.1.0-py3-none-win_amd64.whl
+Expand-Archive -LiteralPath $wheel -DestinationPath "$env:TEMP\rocm-sdk"
+$env:HIPFIRE_ROCM_PATH = "$env:TEMP\rocm-sdk\_rocm_sdk_core"
+$env:HIP_PATH = $env:HIPFIRE_ROCM_PATH
+$env:ROCM_PATH = $env:HIPFIRE_ROCM_PATH
+$env:HIP_DEVICE_LIB_PATH = "$env:HIPFIRE_ROCM_PATH\lib\llvm\amdgcn\bitcode"
+$env:HIPFIRE_HIPCC = "$env:HIPFIRE_ROCM_PATH\bin\hipcc.exe"
+$env:PATH = "$env:HIPFIRE_ROCM_PATH\bin;$env:PATH"
+hipfire diag --json   # rocm.selected_root must name that directory
+```
+
+`HIP_DEVICE_LIB_PATH` points Clang to the wheel's device bitcode when hipfire
+passes `--rocm-path`. `HIPFIRE_HIPCC` selects `bin\hipcc.exe` to avoid the
+batch wrapper's command-line parsing. The userspace SDK provides the compiler
+and libraries. Hardware testing requires an AMD driver and a supported card
+([Windows status](#windows--status)).
+
+[`.github/workflows/windows-build.yml`](../.github/workflows/windows-build.yml)
+uses these SDK settings on a hosted runner to compile and verify the gfx1100
+(RX 7900 XTX) kernel registry. Download the compiled objects and their manifest
+from the `hipfire-kernels-windows-rocm10.1-gfx1100` artifact. The workflow
+runs on changes to Windows build or packaging inputs and can be started by hand.
 
 ### Help test Windows
 

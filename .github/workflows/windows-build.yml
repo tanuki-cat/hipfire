@@ -1,0 +1,332 @@
+name: windows-build
+
+# Build and package the Windows CLI and daemon, then compile and verify the
+# gfx1100 (RX 7900 XTX) kernel registry with ROCm 10.1.
+#
+# Where ROCm 10.1 comes from: AMD publishes no HIP SDK installer for 10.1 on
+# repo.radeon.com/rocm/windows — that index stops at rocm-rel-7.2.1. ROCm 10.1
+# ships as TheRock wheels on stable.repo.amd.com, and `rocm_sdk_core` unpacks to
+# `_rocm_sdk_core/`, which already is the SDK tree (bin/hipcc.exe,
+# bin/amdhip64_7.dll, include/hip, lib/llvm/{bin,amdgcn}, .info/version =
+# 10.1.0). It is used as the ROCm root directly: no pip install, no installer,
+# no registry change, nothing written outside the runner temp directory.
+#
+# The kernel artifact covers gfx1100 compilation and pack verification.
+# Loading and running kernels requires a Windows test on AMD hardware.
+
+on:
+  # Trigger on inputs to the Windows binaries, kernel pack, or packaging step.
+  pull_request:
+    paths:
+      - 'kernels/**'
+      - 'crates/**'
+      - 'registry/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.cargo/**'
+      - 'scripts/package-windows.ps1'
+      - 'scripts/check-pe-imports.ps1'
+      - 'LICENSE*'
+      - 'NOTICE'
+      - '.github/workflows/windows-build.yml'
+  push:
+    branches: [master, beta, 'integration/**']
+    # Keep in sync with the pull_request filter above.
+    paths:
+      - 'kernels/**'
+      - 'crates/**'
+      - 'registry/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.cargo/**'
+      - 'scripts/package-windows.ps1'
+      - 'scripts/check-pe-imports.ps1'
+      - 'LICENSE*'
+      - 'NOTICE'
+      - '.github/workflows/windows-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: pwsh
+
+env:
+  CARGO_TERM_COLOR: always
+  ROCM_VERSION: 10.1.0
+  GPU_ARCH: gfx1100
+  # No device on a hosted runner: never let a daemon or a test think otherwise.
+  ROCR_VISIBLE_DEVICES: "-1"
+  HIP_VISIBLE_DEVICES: "-1"
+  HIPFIRE_TEST_REQUIRE_ROCM: "0"
+
+jobs:
+  rocm-gfx1100:
+    name: Windows MSVC and ROCm 10.1 (gfx1100)
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-rocm10.1-gfx1100
+
+      - name: Build native CLI and daemon (MSVC)
+        run: cargo build --release --locked -p hipfire-cli -p hipfire-daemon
+
+      - name: Package unsigned Windows ZIP
+        run: ./scripts/package-windows.ps1
+
+      - name: Smoke-test the Windows ZIP (restricted PATH)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = @(Get-ChildItem -LiteralPath dist -Filter 'hipfire-*-x86_64-pc-windows-msvc.zip' -File)
+          if ($zip.Count -ne 1) { throw "Expected one Windows ZIP, found $($zip.Count)" }
+          $pkg = Join-Path $env:RUNNER_TEMP 'hipfire-windows-package'
+          Expand-Archive -LiteralPath $zip[0].FullName -DestinationPath $pkg
+          $daemon = Join-Path $pkg 'daemon.exe'
+          $cli = Join-Path $pkg 'hipfire.exe'
+          $env:HIPFIRE_HOME = Join-Path $env:RUNNER_TEMP 'hipfire-package-home'
+          New-Item -ItemType Directory -Force -Path $env:HIPFIRE_HOME | Out-Null
+          $env:HIPFIRE_DAEMON_BIN = $daemon
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          & $daemon --version
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged daemon.exe --version failed' }
+          $diag = & $cli diag --json
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged hipfire.exe diag --json failed' }
+          $report = ConvertFrom-Json -InputObject ($diag -join [Environment]::NewLine)
+          if (-not $report.daemon -or ([System.IO.Path]::GetFullPath($report.daemon) -ne [System.IO.Path]::GetFullPath($daemon))) {
+            throw "diag reports daemon '$($report.daemon)', expected '$daemon'"
+          }
+
+      - name: Check packaged executable imports
+        run: |
+          $pkg = Join-Path $env:RUNNER_TEMP 'hipfire-windows-package'
+          ./scripts/check-pe-imports.ps1 -Path (Join-Path $pkg 'daemon.exe'), (Join-Path $pkg 'hipfire.exe')
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hipfire-windows-msvc
+          path: |
+            dist/hipfire-*-x86_64-pc-windows-msvc.zip
+            dist/hipfire-*-x86_64-pc-windows-msvc.zip.sha256
+          if-no-files-found: error
+
+      - name: Install the ROCm 10.1 HIP SDK (TheRock core wheel)
+        # The wheel is the SDK tree. Assert that layout here, naming the missing
+        # path, instead of letting clang fail later with a bare "file not found":
+        # a renamed or re-laid-out wheel must fail this step.
+        # Pin hipcc.exe to avoid the batch wrapper's command-line parsing.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Saved as .zip: the file is a plain ZIP and Expand-Archive rejects any
+          # other extension on Windows PowerShell; the .whl URL is unchanged.
+          $wheel = Join-Path $env:RUNNER_TEMP "rocm_sdk_core-$env:ROCM_VERSION.zip"
+          $url = "https://stable.repo.amd.com/rocm/whl-next/rocm-sdk-core/rocm_sdk_core-$env:ROCM_VERSION-py3-none-win_amd64.whl"
+          curl.exe --silent --show-error --location --fail --retry 3 --output $wheel $url
+          if ($LASTEXITCODE -ne 0) { throw "HIP SDK download failed (exit $LASTEXITCODE): $url" }
+          $sha = (Get-FileHash -LiteralPath $wheel -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Output "rocm_sdk_core-$env:ROCM_VERSION sha256=$sha"
+
+          $unpacked = Join-Path $env:RUNNER_TEMP 'rocm-sdk'
+          if (Test-Path -LiteralPath $unpacked) { Remove-Item -LiteralPath $unpacked -Recurse -Force }
+          Expand-Archive -LiteralPath $wheel -DestinationPath $unpacked
+          $root = Join-Path $unpacked '_rocm_sdk_core'
+          $required = @(
+            '.info\version', 'bin\hipcc.exe', 'bin\amdhip64_7.dll', 'bin\amd_comgr.dll',
+            'include\hip\hip_runtime.h',
+            'lib\llvm\bin\clang++.exe', 'lib\llvm\bin\ld.lld.exe',
+            'lib\llvm\amdgcn\bitcode\oclc_isa_version_1100.bc'
+          )
+          foreach ($relative in $required) {
+            $path = Join-Path $root $relative
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "ROCm root is missing $relative ($path)" }
+          }
+          $version = (Get-Content -LiteralPath (Join-Path $root '.info\version') -TotalCount 1).Trim()
+          if ($version -ne $env:ROCM_VERSION) { throw "ROCm root reports '$version', expected $env:ROCM_VERSION" }
+          $hipcc = Join-Path $root 'bin\hipcc.exe'
+          # Set them in this step too: hipcc.exe resolves its LLVM through
+          # ROCM_PATH, and GITHUB_ENV only applies to later steps.
+          $env:HIPFIRE_ROCM_PATH = $root
+          $env:HIP_PATH = $root
+          $env:ROCM_PATH = $root
+          # The wheel keeps device libraries outside Clang's search paths for --rocm-path.
+          $env:HIP_DEVICE_LIB_PATH = Join-Path $root 'lib\llvm\amdgcn\bitcode'
+          $env:HIPFIRE_HIPCC = $hipcc
+          $env:HIPFIRE_KERNEL_CACHE = Join-Path $env:RUNNER_TEMP 'kernel-cache'
+          foreach ($name in 'HIPFIRE_ROCM_PATH', 'HIP_PATH', 'ROCM_PATH', 'HIP_DEVICE_LIB_PATH', 'HIPFIRE_HIPCC', 'HIPFIRE_KERNEL_CACHE') {
+            $value = [Environment]::GetEnvironmentVariable($name)
+            "$name=$value" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
+          # diag reports hipcc from PATH, and a user install puts it there too.
+          $env:PATH = "$root\bin;$env:PATH"
+          Join-Path $root 'bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          Write-Output "ROCm $version root: $root"
+          & $hipcc --version
+          if ($LASTEXITCODE -ne 0) { throw "hipcc --version failed (exit $LASTEXITCODE)" }
+
+      - name: Build the kernel pack tools (release, MSVC)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --release --locked -p rdna-compute --bin hipfire-kernel-registry --bin hipfire-kernel-pack --bin hipfire-kernel-manifest
+          if ($LASTEXITCODE -ne 0) { throw "kernel pack tool build failed (exit $LASTEXITCODE)" }
+          # The resolver scripts/compile-kernels.sh reads its ROCM_ROOT from.
+          cargo build --release --locked -p hipfire-config --bin hipfire-rocm-resolve
+          if ($LASTEXITCODE -ne 0) { throw "ROCm resolver build failed (exit $LASTEXITCODE)" }
+
+      - name: hipfire diag resolves the ROCm 10.1 root (no GPU)
+        # Check that the product CLI selects the same complete SDK as hipcc.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function ConvertTo-PlainRoot([string]$value) {
+            $path = "$value".TrimEnd('\')
+            if ($path.StartsWith('\\?\')) { $path = $path.Substring(4) }
+            return $path.Replace('/', '\')
+          }
+          $env:HIPFIRE_HOME = Join-Path $env:RUNNER_TEMP 'hipfire-home'
+          New-Item -ItemType Directory -Force -Path $env:HIPFIRE_HOME | Out-Null
+          $env:HIPFIRE_DAEMON_BIN = (Resolve-Path 'target\release\daemon.exe').Path
+          $diag = & ./target/release/hipfire.exe diag --json
+          if ($LASTEXITCODE -ne 0) { throw "hipfire diag --json failed (exit $LASTEXITCODE)" }
+          $json = $diag -join "`n"
+          if ([string]::IsNullOrWhiteSpace($json)) { throw 'Empty diagnostic output' }
+          $report = ConvertFrom-Json -InputObject $json -ErrorAction Stop
+          if ([string]::IsNullOrWhiteSpace("$($report.rocm.selected_root)")) {
+            throw "diag selected no ROCm root (set: $env:HIPFIRE_ROCM_PATH); the resolver refuses ambiguous roots"
+          }
+          $expected = ConvertTo-PlainRoot $env:HIPFIRE_ROCM_PATH
+          $selected = ConvertTo-PlainRoot $report.rocm.selected_root
+          if ($selected -ne $expected) { throw "diag selected ROCm root '$selected', expected '$expected'" }
+          $entry = @($report.rocm.roots) |
+            Where-Object { $_ -and (ConvertTo-PlainRoot $_.path) -eq $expected } |
+            Select-Object -First 1
+          if (-not $entry) { throw "diag does not list the ROCm root $expected" }
+          if (@($entry.missing).Count -ne 0) { throw "diag reports missing components: $($entry.missing -join ', ')" }
+          if (-not $entry.hip_headers) { throw 'diag reports no HIP headers under the ROCm root' }
+          if (-not $entry.hip_runtime) { throw 'diag reports no HIP runtime under the ROCm root' }
+          if (-not $entry.device_compiler) { throw 'diag reports no device compiler under the ROCm root' }
+          if ([string]::IsNullOrWhiteSpace("$($report.rocm.hipcc)")) {
+            # Informational: the resolver already proved a compiler under the
+            # root, and the compile step is the real proof that hipcc runs.
+            Write-Warning 'diag found no hipcc on PATH'
+          }
+          Write-Output "selected_root: $selected"
+          Write-Output "hipcc: $($report.rocm.hipcc)"
+          Write-Output "hip_runtime: $($entry.hip_runtime)"
+
+      - name: Report the kernel-pack worker budget
+        # The budget is printed so a serial compile is visible in the log rather
+        # than being a silent 5x slowdown. HIPFIRE_PACK_JOBS is left unset: this
+        # exercises the host-scaled default, including its Windows memory probe.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $printed = @(& ./target/release/hipfire-kernel-pack.exe --print-jobs)
+          if ($LASTEXITCODE -ne 0) { throw "hipfire-kernel-pack --print-jobs failed (exit $LASTEXITCODE)" }
+          $workers = 0
+          if (-not [int]::TryParse(($printed | Select-Object -Last 1).Trim(), [ref]$workers)) {
+            throw "unparseable --print-jobs output: $printed"
+          }
+          $cores = [Environment]::ProcessorCount
+          Write-Output "kernel pack workers: $workers of $cores cores"
+          if ($workers -lt 2) {
+            Write-Warning "packaging runs serially: the host memory probe found no usable budget"
+          }
+
+      - name: Export the gfx1100 kernel registry
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sources = Join-Path $env:RUNNER_TEMP 'kernel-sources'
+          if (Test-Path -LiteralPath $sources) { Remove-Item -LiteralPath $sources -Recurse -Force }
+          & ./target/release/hipfire-kernel-registry.exe --arch $env:GPU_ARCH --out-dir $sources
+          if ($LASTEXITCODE -ne 0) { throw "registry export failed (exit $LASTEXITCODE)" }
+          $rows = @(Get-Content -LiteralPath (Join-Path $sources 'registry.tsv'))
+          if ($rows.Count -eq 0) { throw "empty registry for $env:GPU_ARCH" }
+          Write-Output "$env:GPU_ARCH registry: $($rows.Count) modules"
+          "REGISTRY_SRC=$sources" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Compile every gfx1100 module with ROCm 10.1 hipcc
+        # The two-step shape of scripts/compile-kernels.sh: the exporter fixes the
+        # effective per-arch flags, then the packer re-derives every module's recipe
+        # from registry.tsv and refuses a row whose flags differ.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:GITHUB_WORKSPACE ('kernels\compiled\' + $env:GPU_ARCH)
+          if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Recurse -Force }
+          $flags = ([string](Get-Content -LiteralPath (Join-Path $env:REGISTRY_SRC 'extra-flags.txt') -Raw)).Trim()
+          $packArgs = @(
+            '--arch', $env:GPU_ARCH,
+            '--output', $out,
+            '--registry', (Join-Path $env:REGISTRY_SRC 'registry.tsv')
+          )
+          if ($flags) { $packArgs += @('--extra-flags', $flags) }
+          & ./target/release/hipfire-kernel-pack.exe @packArgs
+          if ($LASTEXITCODE -ne 0) { throw "kernel pack compile failed (exit $LASTEXITCODE)" }
+
+      - name: Verify the pack and write its manifest
+        # verify_dir re-checks every object: index vs source, flags, cache ABI,
+        # build toolchain, object SHA-256 and .hash sidecar, and that each object
+        # exports every symbol the registry names. A pack the loader would reject
+        # fails here instead of on a user's card.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $commit = (& git rev-parse HEAD | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'git rev-parse HEAD failed' }
+          if ($commit -notmatch '^[0-9a-f]{40}$') { throw "unexpected HEAD '$commit'" }
+          $tag = 'wci-' + $commit.Substring(0, 12)
+          $dist = Join-Path $env:GITHUB_WORKSPACE 'dist'
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          $manifest = Join-Path $dist ("hipfire-kernels-$tag-$env:GPU_ARCH.manifest.json")
+          & ./target/release/hipfire-kernel-manifest.exe `
+            --arch $env:GPU_ARCH `
+            --dir (Join-Path $env:GITHUB_WORKSPACE ('kernels\compiled\' + $env:GPU_ARCH)) `
+            --tag $tag --commit $commit `
+            --rocm-root $env:HIPFIRE_ROCM_PATH --out $manifest
+          if ($LASTEXITCODE -ne 0) { throw "pack verification failed (exit $LASTEXITCODE)" }
+          "PACK_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "PACK_MANIFEST=$manifest" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Summarize the verified pack
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archDir = Join-Path $env:GITHUB_WORKSPACE ('kernels\compiled\' + $env:GPU_ARCH)
+          $objects = @(Get-ChildItem -LiteralPath $archDir -Filter '*.hsaco' -File)
+          if ($objects.Count -eq 0) { throw "no compiled objects under $archDir" }
+          $sizeMiB = [math]::Round(($objects | Measure-Object -Property Length -Sum).Sum / 1MB, 1)
+          $pack = Get-Content -LiteralPath $env:PACK_MANIFEST -Raw | ConvertFrom-Json
+          $lines = @(
+            "### Windows ROCm 10.1 / $env:GPU_ARCH"
+            ''
+            '| item | value |'
+            '| --- | --- |'
+            "| ROCm root | $env:HIPFIRE_ROCM_PATH |"
+            "| ROCm version | $($pack.rocm_version) |"
+            "| admitted ROCm range | [$($pack.rocm_min), $($pack.rocm_max_exclusive)) |"
+            "| hipcc | $($pack.toolchain_id) |"
+            "| code object | v$($pack.code_object_version) |"
+            "| kernel cache ABI | $($pack.kernel_cache_abi) |"
+            "| modules | $($pack.modules) |"
+            "| objects | $($objects.Count) ($sizeMiB MiB) |"
+            "| pack tag | $env:PACK_TAG |"
+            ''
+            'Compile and index verification only: no object was loaded and no kernel'
+            'ran, because the runner has no AMD GPU.'
+          )
+          $lines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          $lines | ForEach-Object { Write-Output $_ }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hipfire-kernels-windows-rocm10.1-gfx1100
+          path: |
+            kernels/compiled/gfx1100/**
+            dist/hipfire-kernels-*.manifest.json
+          if-no-files-found: error

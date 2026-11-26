@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### CI
+
+- **This fork runs only the `windows-build` workflow.** It builds `hipfire.exe` and `daemon.exe`, smoke-tests and checks DLL imports from the unsigned ZIP, then uploads the ZIP and checksum. It also installs the ROCm 10.1 TheRock SDK, sets `HIP_DEVICE_LIB_PATH`, and compiles, verifies, and uploads the gfx1100 (RX 7900 XTX) kernel pack. It runs when Windows build or packaging inputs change and on request. See `docs/VALIDATION.md` for local checks and hardware testing.
+
+### Fixed
+
+- **`hipfire-kernel-pack` sizes its worker pool from the platform memory probe, so a Windows pack build no longer compiles the whole registry serially.** The budget read `/proc/meminfo`, which does not exist on Windows, which left the memory term unknown; `compile_job_budget` then admits a single worker even when `HIPFIRE_PACK_JOBS` is set. It now calls `compile_jobs::host_available_memory()`, which reads `GlobalMemoryStatusEx` on Windows. The `/proc/meminfo` parser keeps its unit test.
+
 ## v0.4.8 — 2026-11-25
 
 0.4.8 is a bug-fix patch release on top of 0.4.7. It backports fixes from beta for bugs that 0.4.7 users can hit; it removes nothing and changes no default numerics. Every entry names its beta commit.

@@ -80,10 +80,9 @@ first load. See
 `core.hooksPath=.githooks` and makes the local pre-commit hook
 executable.
 
-### No-GPU CI subset
+### Local no-GPU checks
 
-The default CI path intentionally avoids AMD GPU access and model
-downloads:
+The local CPU suite runs without AMD GPU access.
 
 ```bash
 ./scripts/no-gpu-ci.sh
@@ -91,14 +90,10 @@ downloads:
 
 It runs `cargo check --workspace --examples`, no-GPU Rust unit tests,
 CPU Python tests, the env/docs drift check and the lifecycle check.
-The jobs in [`ci.yml`](.github/workflows/ci.yml) include
-`build (workspace, no GPU)`, `unit + integration tests (no GPU)` and
-`gates (ratchets, layering, registers)` (ratchets, layering, crate maps,
-changelog; not part of `no-gpu-ci.sh`). Merge also requires an approving
-review — see
-[docs/VALIDATION.md](docs/VALIDATION.md) § Merge bar. Hardware-relevant
-changes still owe claim-matched GPU/model evidence for direct review; that
-evidence is not a separate required CI check.
+Run [`scripts/pre-commit-ci.sh`](scripts/pre-commit-ci.sh) for additional
+local checks such as ratchets, layering, crate maps and changelog.
+GitHub Actions in this fork builds the Windows artifacts.
+[Validation routes](docs/VALIDATION.md) lists the evidence to attach for review.
 
 ### Tokenizer differential test (HF oracle)
 
@@ -195,12 +190,7 @@ Any change to kernels, dispatch, fusion, rotation, rmsnorm, sampling,
 the spec-decode path, loader/daemon, or the forward pass MUST validate the
 actual path under test and attach claim-matched evidence for **direct
 maintainer review**. Use the harnesses below (and the routes in
-[docs/VALIDATION.md](docs/VALIDATION.md)). Optional automation
-([`.github/workflows/hw-gate.yml`](.github/workflows/hw-gate.yml),
-[`scripts/hw-gate/`](scripts/hw-gate/)) may deliver the same class of
-evidence when it runs — a maintainer can apply `hw-run` to force a hardware
-pass — but hw-gate is **not** a required status check, not automatic
-acceptance, and not a substitute for the approving review. The fixed
+[docs/VALIDATION.md](docs/VALIDATION.md)) on local hardware. The fixed
 `coherence-gate*.sh` batteries and the retired `tools/change_gate` /
 agentic-review route are historical only and must not be used as acceptance
 evidence. No local planning tool is merge evidence.

@@ -268,10 +268,9 @@ treats podman's `keep-groups` as a literal group name, so the wrapper only adds
 it for podman). Use `HIPFIRE_SKIP_BUILD=1` once the `gate-runner` tag is
 current.
 
-## Publishing status
+## Building locally
 
-A draft workflow, `.github/workflows/container.yml`, exists. It runs on manual
-dispatch only and has image push disabled pending approval. No image is
-published yet, so `docker compose up` builds locally.
+Use `docker compose up --build` to build and run the container from this
+checkout. The fork's GitHub Actions build produces Windows artifacts.
 
 Related: [SERVE.md](SERVE.md) (HTTP API), [NIXOS.md](NIXOS.md) (NixOS install).

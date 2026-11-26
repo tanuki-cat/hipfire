@@ -14,7 +14,7 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rdna_compute::compile_jobs::{
-    available_memory, compile_job_budget, parse_job_override, BYTES_PER_JOB,
+    compile_job_budget, host_available_memory, parse_job_override, BYTES_PER_JOB,
 };
 
 fn worker_count(
@@ -37,12 +37,10 @@ fn host_jobs() -> Result<usize, String> {
     let cores = std::thread::available_parallelism()
         .map(usize::from)
         .unwrap_or(1);
-    let memory = std::fs::read_to_string("/proc/meminfo")
-        .ok()
-        .and_then(|text| {
-            let zoneinfo = rdna_compute::uma_memory::read_zoneinfo();
-            available_memory(&text, zoneinfo.as_deref())
-        });
+    // Platform memory probe, not a /proc read: on Windows the memory term used to
+    // be unknown, so compile_job_budget admitted one worker and a pack build ran
+    // the whole registry serially.
+    let memory = host_available_memory();
     let override_jobs = hipfire_config::developer_var("HIPFIRE_PACK_JOBS").ok();
     worker_count(cores, memory, override_jobs.as_deref())
 }
@@ -223,6 +221,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rdna_compute::compile_jobs::available_memory;
 
     #[test]
     fn host_reserve_scales_and_never_removes_last_worker() {

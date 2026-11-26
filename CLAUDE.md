@@ -97,7 +97,7 @@ recommendation, acceptance route, or basis for a current performance claim.
 ## Building, testing & gates
 
 ```
-# Workspace build — no GPU/ROCm needed (HIP is dlopen'd at runtime); CI-required:
+# Local workspace build — no GPU/ROCm needed (HIP is loaded at runtime):
 cargo build --release --workspace --all-targets --locked
 # Product binaries — no --features required (required-features is 0):
 cargo build --release
@@ -109,14 +109,11 @@ cargo build --release
 ./scripts/install-hooks.sh
 ```
 
-CI (`.github/workflows/ci.yml`) runs on every PR and on pushes to `master`,
-`beta` and `integration/**`. The `build`, `unit + integration tests (no GPU)`,
-`gates` and `Windows MSVC` jobs are required; the `fmt` and `clippy` jobs are
-advisory in CI, but `scripts/pre-commit-ci.sh` runs both (the workspace must be
-rustfmt-clean, and clippy fails on its deny-by-default lints). A daily
-workflow refreshes `registry/v1.json`. There is no GPU CI runner yet — the
-**GPU-bound correctness/perf gates run locally** (the pre-commit hook fires the
-relevant ones when staged files match the kernel/serve/spec/pp hotspot globs).
+This fork runs [`windows-build`](.github/workflows/windows-build.yml) in GitHub
+Actions to produce the Windows executable ZIP and the gfx1100 kernel pack.
+Run the broader CPU checks locally. `scripts/pre-commit-ci.sh` checks rustfmt
+and clippy. GPU correctness and performance checks run on local hardware.
+The pre-commit hook selects those checks for matching staged paths.
 The gate suite is documented in the sections below; `scripts/gates.sh` is the
 unified wrapper. Conventions: run `scripts/pre-commit-ci.sh [origin/<base>]`
 (the fast GPU-free CI checks, no tests) on the **final** commit, and again after
