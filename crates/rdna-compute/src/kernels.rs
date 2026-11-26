@@ -5039,15 +5039,38 @@ pub fn qwen4_moe_sym_check_gfx1100_src() -> &'static str {
 /// the same six outputs as [`MOE_SCATTER_FUSED_TOP10_SRC`].
 pub const QWEN4_MOE_SCATTER_STABLE_TOP10_SRC: &str =
     include_str!("../../../kernels/src/qwen4_moe_scatter_stable_top10.hip");
+/// Replaces `needle` with `replacement` when it occurs exactly once in `src`.
+/// Falls back to matching CRLF line endings when a Windows checkout embedded `\r\n`
+/// into an `include_str!`-loaded `.hip` source. Returns `Err(count)` otherwise.
+pub(crate) fn replace_exact_once(
+    src: &str,
+    needle: &str,
+    replacement: &str,
+) -> Result<String, usize> {
+    let count = src.matches(needle).count();
+    if count == 1 {
+        return Ok(src.replacen(needle, replacement, 1));
+    }
+    if count == 0 && needle.contains('\n') && src.contains("\r\n") {
+        let crlf_needle = needle.replace('\n', "\r\n");
+        let crlf_count = src.matches(&crlf_needle).count();
+        if crlf_count == 1 {
+            return Ok(src.replacen(&crlf_needle, replacement, 1));
+        }
+        return Err(crlf_count);
+    }
+    Err(count)
+}
 /// Removes exactly one occurrence of the arch guard text `guard` from `src` and nothing else (the
 /// assembler of the gfx1100 slab sources; panics when the guard text drifted from the source).
 fn strip_exact_arch_guard(src: &str, guard: &str) -> String {
-    assert_eq!(
-        src.matches(guard).count(),
-        1,
-        "the arch guard text drifted from the source"
-    );
-    src.replacen(guard, "", 1)
+    match replace_exact_once(src, guard, "") {
+        Ok(stripped) => stripped,
+        Err(count) => {
+            assert_eq!(count, 1, "the arch guard text drifted from the source");
+            unreachable!()
+        }
+    }
 }
 /// Exact arch-guard text of the stable-grouping source (`#if`/`#error`/`#endif`).
 pub const QWEN4_MOE_SCATTER_STABLE_TOP10_ARCH_GUARD: &str = concat!(
@@ -12855,6 +12878,43 @@ mod mq6_scalar_specialization_tests {
         for m in [0, 10241, 32768, 248319, 248321] {
             assert!(select("gfx1151", true, m, 2560).is_none());
         }
+    }
+}
+
+#[cfg(test)]
+mod strip_arch_guard_tests {
+    use super::{
+        replace_exact_once, strip_exact_arch_guard, QWEN4_MOE_SCATTER_STABLE_TOP10_ARCH_GUARD,
+        QWEN4_MOE_SCATTER_STABLE_TOP10_SRC,
+    };
+
+    #[test]
+    fn strips_exact_guard_for_lf_and_crlf_sources() {
+        let lf = strip_exact_arch_guard(
+            QWEN4_MOE_SCATTER_STABLE_TOP10_SRC,
+            QWEN4_MOE_SCATTER_STABLE_TOP10_ARCH_GUARD,
+        );
+        assert!(!lf.contains("#error"));
+
+        let crlf_src = QWEN4_MOE_SCATTER_STABLE_TOP10_SRC.replace('\n', "\r\n");
+        let crlf = strip_exact_arch_guard(&crlf_src, QWEN4_MOE_SCATTER_STABLE_TOP10_ARCH_GUARD);
+        assert!(!crlf.contains("#error"));
+        assert_eq!(crlf.replace("\r\n", "\n"), lf);
+    }
+
+    #[test]
+    #[should_panic(expected = "the arch guard text drifted from the source")]
+    fn panics_when_guard_drifted() {
+        let _ = strip_exact_arch_guard(
+            "int main() {}\r\n",
+            QWEN4_MOE_SCATTER_STABLE_TOP10_ARCH_GUARD,
+        );
+    }
+
+    #[test]
+    fn replace_exact_once_rejects_duplicate_crlf_matches() {
+        let dup = "a\r\nb\r\na\r\nb\r\n";
+        assert_eq!(replace_exact_once(dup, "a\nb\n", ""), Err(2));
     }
 }
 

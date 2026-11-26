@@ -135,16 +135,16 @@ fn lane_err(msg: impl AsRef<str>) -> HipError {
 /// drift in a singleton's entry header makes assembly fail instead of building
 /// a different kernel.
 fn lane_twin_source(src: &str, header: &str, kernel: &str, twin_define: &str) -> HipResult<String> {
-    if src.matches(header).count() != 1 {
-        return Err(lane_err(format!(
-            "moe lane twin {kernel}: singleton entry header not found exactly once"
-        )));
-    }
-    let body = src.replacen(
+    let body = kernels::replace_exact_once(
+        src,
         header,
         &format!("__device__ __forceinline__ void {kernel}_row_body("),
-        1,
-    );
+    )
+    .map_err(|_| {
+        lane_err(format!(
+            "moe lane twin {kernel}: singleton entry header not found exactly once"
+        ))
+    })?;
     Ok(format!(
         "{body}\n#define {twin_define} 1\n{}",
         kernels::MOE_DECODE_LANES_MQ4RS_GFX1201_SRC

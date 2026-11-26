@@ -51,12 +51,11 @@ pub fn seg_twin_source(
         1,
     );
     for (from, to) in edits {
-        if body.matches(from).count() != 1 {
-            return Err(seg_err(format!(
+        body = crate::kernels::replace_exact_once(&body, from, to).map_err(|_| {
+            seg_err(format!(
                 "segment twin {kernel}: checked edit `{from}` not found exactly once"
-            )));
-        }
-        body = body.replacen(from, to, 1);
+            ))
+        })?;
     }
     Ok(format!("#define {twin_define} 1\n{body}\n{SEG_TWINS_SRC}"))
 }

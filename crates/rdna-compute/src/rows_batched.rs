@@ -46,17 +46,17 @@ pub fn rows_twin_source(
     twin_define: &str,
 ) -> HipResult<String> {
     let define = format!("#define {entry_macro} {kernel}\n");
-    if src.matches(&define).count() != 1 {
-        return Err(twin_err(format!(
-            "rows twin {kernel}: entry define `{}` not found exactly once",
-            define.trim()
-        )));
-    }
-    let mut out = src.replacen(
+    let mut out = crate::kernels::replace_exact_once(
+        src,
         &define,
         &format!("#define {entry_macro} {kernel}_row_body\n"),
-        1,
-    );
+    )
+    .map_err(|_| {
+        twin_err(format!(
+            "rows twin {kernel}: entry define `{}` not found exactly once",
+            define.trim()
+        ))
+    })?;
     let sig = format!("__global__ void {entry_macro}(");
     let mut rewritten = 0usize;
     let mut search_from = 0usize;
@@ -86,12 +86,11 @@ pub fn rows_twin_source(
         )));
     }
     for (from, to) in edits {
-        if out.matches(from).count() != 1 {
-            return Err(twin_err(format!(
+        out = crate::kernels::replace_exact_once(&out, from, to).map_err(|_| {
+            twin_err(format!(
                 "rows twin {kernel}: checked edit `{from}` not found exactly once"
-            )));
-        }
-        out = out.replacen(from, to, 1);
+            ))
+        })?;
     }
     Ok(format!(
         "#define {twin_define} 1\n#define {twin_define}_ENTRY {kernel}_rows\n{out}\n{ROWS_TWINS_SRC}"
